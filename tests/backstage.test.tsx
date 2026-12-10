@@ -1,11 +1,11 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { brief, endingOf, fmtElapsed, parseNotes, rankOf, stackPieces, statusOfAgent, stepOf, summaryOf } from '../hooks/register'
+import { brief, endingOf, fmtElapsed, parseNotes, rankOf, rankRows, statusOfAgent, stepOf, summaryOf } from '../hooks/register'
 
 const BAND = {
   plugin: 'backstage',
   component: 'AbovePrompt',
-  props: { hasSurvey: false, isWorking: true, maxRows: 10, bodyColumns: 80, scroll: { offset: 0, bodyRows: 9 }, view: {} },
+  props: { hasSurvey: false, isCollapsed: false, isWorking: true, maxRows: 10, bodyColumns: 80, scroll: { offset: 0, bodyRows: 9 }, view: {} },
 } as const
 
 const PANE = {
@@ -100,30 +100,27 @@ test('small helpers', () => {
   expect(summaryOf([])).toBe('All finished')
 })
 
-test('the band keeps every other card and lays them in band-stack order', async ($, on) => {
+test('the band keeps its own row; another plugin\'s row stands beside it', async ($, on) => {
   mock.clock(on)
   on('agent.spawn', () => ({ model: 'claude-haiku-5-5', agentId: 'a9' }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
-  // Stands for Ember and Handoff drawn beneath, already stacked.
+  // Stands for another plugin's row.
   on('ui.render', ($, e) => {
     const { Box, Text } = $.ui.resolve(e)
-    return Box({ key: 'band-stack', children: [Box({ key: 'ember', children: [Text({ children: ['ember card'] })] }), Box({ key: 'handoff', children: [Text({ children: ['handoff card'] })] })] })
+    return Box({ key: 'ember', children: [Text({ children: ['ember card'] })] })
   })
   await $.agent.spawn({ prompt: 'x', description: 'Look around' })
 
   const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect(await band.find({ type: 'Text', text: /ember card/ })).toBeDefined()
-  expect(await band.find({ type: 'Text', text: /handoff card/ })).toBeDefined()
   expect(await band.find({ type: 'Text', text: /1 running/ })).toBeDefined()
+  expect(JSON.stringify(await band.find({ key: 'backstage' }))).not.toContain('ember card')
   await band.unmount()
 })
 
-test('band-stack ranks and the step line', () => {
-  const card = (key: string) => ({ type: 'Box', props: { key }, children: [] })
-  const stack = { type: 'Box', props: { key: 'band-stack' }, children: [card('ember'), card('handoff'), card('other')] }
-  const order = [...stackPieces(stack), card('backstage')].sort((a, b) => rankOf(a) - rankOf(b)).map(p => (p as { props: { key: string } }).props.key)
-  expect(order).toEqual(['handoff', 'backstage', 'other', 'ember'])
-  expect(stackPieces(null)).toEqual([])
+test('row ranks and the step line', () => {
+  const rows = [{ plugin: 'ember@example-mods' }, { plugin: 'handoff' }, { plugin: 'other' }, { plugin: 'backstage@example-mods' }]
+  expect(rankRows(rows).map(r => r.plugin)).toEqual(['handoff', 'backstage@example-mods', 'other', 'ember@example-mods'])
+  expect(rankOf('x')).toBe(50)
   const base = { id: 'm', kind: 'monitor' as const, title: 't', status: 'running' as const, startedAt: 0, steps: 0, recent: [] }
   expect(stepOf({ ...base, step: 'Running' })).toBe('Watching')
   expect(stepOf({ ...base, step: 'GET / 200' })).toBe('GET / 200')

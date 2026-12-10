@@ -28,7 +28,7 @@ Light and dark themes both work. On the terminal the mascots become `âœ»` and `â
 
 ## Install
 
-Backstage needs a Claude Code build with mods (function hooks). It was built and tested on Claude Code 2.1.309.
+Backstage needs a Claude Code build with mods (function hooks). It was built on Claude Code 2.1.309 and last tested on 2.1.341.
 
 At the prompt of a terminal session:
 
@@ -73,7 +73,7 @@ Backstage only listens; it runs no commands of its own, makes no network calls a
 | It ends, or a monitor reports | the task notification (`prompt.submit` with origin `task-notification`) |
 | Nothing missed | the in-flight list at each stop (`classic.Stop`), whose notification may still correct a guess |
 
-The line above the prompt keeps every other mod's card: it follows a small **band-stack** convention, so mods that adopt it keep one order whatever order Claude Code nests their hooks in. Each mod reads what the mods beneath drew, opens a `Box` keyed `band-stack`, adds its own keyed card and sorts by rank (`handoff` 10, `backstage` 20, unknown cards 50, `ember` 90; lower is higher on screen). See `stackPieces` and `rankOf` in `hooks/register.tsx`.
+The line above the prompt is Backstage's own row: Claude Code asks each mod for its row and stacks them. Backstage also sorts that stack (`AbovePromptList`) by a small shared rank, so mods that use the same table keep one order whichever of them is on: `handoff` 10, `backstage` 20, unknown rows 50, `ember` 90; lower is higher on screen. See `rankOf` and `rankRows` in `hooks/register.tsx`. (Up to Claude Code 2.1.337 the mods shared a `band-stack` box instead; 1.0.2 moved to the rows.)
 
 ## Limits
 

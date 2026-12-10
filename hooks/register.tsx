@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { AgentStatus, BackgroundTaskSummary, EngineInterface, Register, RenderElement } from 'claude-code'
+import type { AgentStatus, BackgroundTaskSummary, EngineInterface, Register, RenderElement, Timer } from 'claude-code'
 
 import type { BackstageItem, BackstageKind, BackstageStatus } from '../types'
 import { barSvg, mascotSize, mascotSvg, TASK_BLUE, tileSvg } from './art'
@@ -28,25 +28,22 @@ const ENDED_SHOWN = 5
 /** The mascot's scale in the pane: a 44 x 30 frame drawn at about 53 x 36. */
 const ROW_SCALE = 1.2
 
-// ---------- band-stack: one order for every mod's card above the prompt ----------
-// Each mod that keeps it opens a stack another mod built (a Box keyed `band-stack`), adds its own keyed card, and sorts
-// by rank, so the order holds whichever way the app nests the hooks. Pieces it does not know rank in the middle.
-const STACK = 'band-stack'
+// ---------- one order for every mod's row above the prompt ----------
+// Claude Code 2.1.341 asks each plugin for its own row and stacks the rows in AbovePromptList. Backstage, Screen-Share
+// and Ember each sort the rows there the same way (Handoff on top, Backstage, the rest, Ember nearest the prompt), so
+// the order holds whichever of them is on; sorting rows already in order changes nothing. (Up to 2.1.337 the mods
+// shared a 'band-stack' Box instead; the engine no longer hands one mod another's row.)
 const RANK: Record<string, number> = { handoff: 10, backstage: 20, ember: 90 }
 const UNKNOWN_RANK = 50
 
-type StackNode = { type?: unknown; props?: { key?: unknown }; children?: unknown }
-
-export function stackPieces(rest: unknown): unknown[] {
-  if (rest === null || rest === undefined || rest === false) return []
-  const node = rest as StackNode
-  if (typeof rest === 'object' && node.type === 'Box' && node.props?.key === STACK && Array.isArray(node.children)) return node.children
-  return [rest]
+/** A row's rank by its plugin's name, with or without its marketplace. */
+export function rankOf(plugin: string): number {
+  return RANK[plugin.split('@')[0] ?? ''] ?? UNKNOWN_RANK
 }
 
-export function rankOf(piece: unknown): number {
-  const key = typeof piece === 'object' && piece !== null ? (piece as StackNode).props?.key : undefined
-  return typeof key === 'string' ? (RANK[key] ?? UNKNOWN_RANK) : UNKNOWN_RANK
+/** The band's rows in the shared order; rows of one rank keep the engine's order. */
+export function rankRows<R extends { plugin: string }>(rows: readonly R[]): R[] {
+  return rows.map((row, i) => ({ row, i })).sort((a, b) => rankOf(a.row.plugin) - rankOf(b.row.plugin) || a.i - b.i).map(x => x.row)
 }
 
 const LABEL: Record<BackstageStatus, string> = { running: 'Running', waiting: 'Waiting', done: 'Done', failed: 'Failed', stopped: 'Stopped' }
@@ -165,11 +162,12 @@ async function finish($: EngineInterface, id: string, status: BackstageStatus, s
 
 // ---------- the clock: one second a tick while work runs, and a while after ----------
 
-let stopTick: (() => void) | undefined
+// $.clock.every answers a Timer whose cancel() stops it (Claude Code 2.1.341); calling the Timer itself throws.
+let tickTimer: Timer | undefined
 
 function ensureTick($: EngineInterface) {
-  if (stopTick) return
-  stopTick = $.clock.every(1000, () => {
+  if (tickTimer) return
+  tickTimer = $.clock.every(1000, () => {
     void tick($)
   })
 }
@@ -182,8 +180,8 @@ async function tick($: EngineInterface) {
   await update($, clock, () => now)
   if (!after.some(isActive)) await update($, dismissed, () => false)
   if (!after.some(isActive) && now - lastEnded(after) > LINGER_MS) {
-    stopTick?.()
-    stopTick = undefined
+    tickTimer?.cancel()
+    tickTimer = undefined
   }
 }
 
@@ -296,7 +294,10 @@ export const register: Register = on => {
   // Closed by the person while work runs: no more opening it unasked until that work is over.
   on('ui.close', { id: PANE }, async ($, e, next) => {
     const result = await next(e)
-    if (e.origin === 'person' && (await read($, items)).some(isActive)) await update($, dismissed, () => true)
+    // Claude Code 2.1.341 says who closed it as { kind }; older builds said it as a bare string.
+    const origin: unknown = e.origin
+    const who = typeof origin === 'string' ? origin : (origin as { kind?: unknown } | null)?.kind
+    if (who === 'person' && (await read($, items)).some(isActive)) await update($, dismissed, () => true)
     return result
   }).catch(($, e, next) => next(e))
 
@@ -400,8 +401,7 @@ export const register: Register = on => {
     return result
   }).catch(($, e, next) => next(e))
 
-  // A card of its own above the prompt. The cards of every mod that keeps the band-stack convention are laid in one
-  // order whatever order the app nests the hooks in: a handoff prompt on top, Backstage, then a status ribbon nearest the prompt.
+  // A card of its own above the prompt: Backstage's row. AbovePromptList below lays the rows in the shared order.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const rest = await next(e)
     if (e.props.hasSurvey) return rest
@@ -453,9 +453,11 @@ export const register: Register = on => {
         }),
       ],
     })
-    const pieces = [...stackPieces(rest), card].sort((a, b) => rankOf(a) - rankOf(b)) as RenderElement[]
-    return Box({ key: STACK, flexDirection: 'column', rowGap: 'sm', children: pieces })
+    return card
   })
+
+  // The band's rows in the shared order (rankRows): Handoff, Backstage, the rest, Ember nearest the prompt.
+  on('ui.render', { component: 'AbovePromptList' }, async ($, e, next) => next({ ...e, props: { ...e.props, rows: rankRows(e.props.rows) } }))
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const ui = $.ui.resolve(e)

@@ -1,6 +1,6 @@
 {
   "name": "backstage",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "A compact line above the prompt and a Backstage pane for the subagents and background tasks of the session: an animated pixel mascot for each subagent, a small pixel screen for each background shell or monitor, what each is doing and for how long.",
   "types": "./types/index.d.ts",
   "author": {
